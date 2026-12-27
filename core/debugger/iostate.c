@@ -108,9 +108,9 @@ int adamdebug_io_get(adamdebug *dbg, adamdebug_io *out)
             high = (uint8_t)((high & ~0x40) | low_fire);
             low_byte = (uint8_t)((low_byte & ~0x40) | high_fire);
         }
-        out->pad[port].joystick_byte = (uint8_t)(0xB0 | (high & 0x4F));
+        out->pad[port].joystick_byte = (uint8_t)(0x30 | (high & 0x4F));
         out->pad[port].keypad_byte =
-            (uint8_t)(0xB0 | (low_byte & 0x40) | (key < 0 ? 0x0F : k_keypad_code[key]));
+            (uint8_t)(0x30 | (low_byte & 0x40) | (key < 0 ? 0x0F : k_keypad_code[key]));
         out->pad[port].up = !(high & 0x01);
         out->pad[port].right = !(high & 0x02);
         out->pad[port].down = !(high & 0x04);

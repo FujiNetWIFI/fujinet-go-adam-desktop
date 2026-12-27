@@ -608,6 +608,8 @@ static void test_trace(void)
     uint8_t loop_b;
 
     printf("trace and history (state before each instruction):\n");
+    /* SP too: an earlier PC edit may have left the subroutine without its RET. */
+    adamdebug_cpu_set(g_d, ADAM_REG_SP, 0x6400);
     adamdebug_cpu_set(g_d, ADAM_REG_PC, LOOPTOP);
     adamdebug_trace_enable(g_d, 1);
     adamdebug_history_enable(g_d, 1);
@@ -699,8 +701,8 @@ static void test_machine_getters(void)
     check("the engine reads the machine", adamdebug_io_get(g_d, &iostate) && iostate.valid);
     check("up and the left fire", iostate.pad[0].up && iostate.pad[0].fire_left && !iostate.pad[0].down && !iostate.pad[0].fire_right);
     check("key 5", iostate.pad[0].keypad == 5 && !strcmp(iostate.pad[0].keypad_name, "5"));
-    check("what the console reads in each half", iostate.pad[0].joystick_byte == 0xBE && iostate.pad[0].keypad_byte == 0xF3);
-    check("the idle pad has no key", iostate.pad[1].keypad == -1 && iostate.pad[1].joystick_byte == 0xFF);
+    check("what the console reads in each half", iostate.pad[0].joystick_byte == 0x3E && iostate.pad[0].keypad_byte == 0x73);
+    check("the idle pad has no key", iostate.pad[1].keypad == -1 && iostate.pad[1].joystick_byte == 0x7F);
     check("the strobe is a defined half", iostate.joy_mode == 0 || iostate.joy_mode == 1);
     check("beam and frames", iostate.beam_line >= 0 && iostate.beam_line < 262 && iostate.frames > 0);
     check("a stock console: no SGM", !iostate.sgm);

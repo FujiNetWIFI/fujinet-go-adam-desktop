@@ -18,7 +18,7 @@
 find_package(Git QUIET)
 
 # Pinned commits, kept in step with the submodule gitlinks (verified below).
-set(ADAMCORE_COMMIT "813632b67aa5491ffb1d224e5b09d0e8dc779e67")
+set(ADAMCORE_COMMIT "d4984a17b049067c9195f38f7a5631ccb6f6bee1")
 set(ADAMCORE_URL "https://github.com/tschak909/adamcore")
 # FujiNet pin: fujinet-firmware master.
 set(FUJINET_COMMIT "10e7f561a6968d45d6e4cbb7d3c586c8504c479a")

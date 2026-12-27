@@ -47,6 +47,19 @@
   </developer>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.0" date="2026-12-27">
+      <description>
+        <p>
+          The emulated Z80 now has the wait state the real hardware adds to every instruction fetch, so games and programs run at the speed of the original machine. They were up to about 12% too fast.
+        </p>
+        <p>
+          The ADAM keyboard answers at once when no key is waiting, which ADAMLink II needs, and the ADAM decodes its memory and network control ports as the hardware does, which some U.K. ADAM Subscribers' disks need.
+        </p>
+        <p>
+          A cartridge image larger than 32K is refused with a clear message instead of starting with only part of the game.
+        </p>
+      </description>
+    </release>
     <release version="0.17.2" date="2026-11-23">
       <description>
         <p>

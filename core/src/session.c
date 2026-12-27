@@ -187,11 +187,13 @@ static void *emu_thread_main(void *arg)
 
     core = adamcore_create(&cfg);
     if (!core) {
-        session_set_error(s, "adamcore_create failed (BoIP %s:%d: bad "
-                          "address or port in use?)",
-                          cfg.boip_listen_addr ? cfg.boip_listen_addr
-                                               : "127.0.0.1",
-                          cfg.boip_listen_port);
+        /* Not the BoIP listener: without its port the machine still runs. */
+        if (cfg.cart_path)
+            session_set_error(s, "Could not load the cartridge %s: it is "
+                              "missing, empty or larger than 32K",
+                              cfg.cart_path);
+        else
+            session_set_error(s, "The emulator core could not start");
         s->running = 0;
         return NULL;
     }

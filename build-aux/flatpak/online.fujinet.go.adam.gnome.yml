@@ -129,7 +129,7 @@ modules:
           - tools/fujinet/work
       - type: git
         url: https://github.com/tschak909/adamcore
-        commit: 813632b67aa5491ffb1d224e5b09d0e8dc779e67
+        commit: d4984a17b049067c9195f38f7a5631ccb6f6bee1
         dest: third_party/adamcore
       - type: git
         url: https://github.com/FujiNetWIFI/fujinet-firmware
