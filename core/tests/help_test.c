@@ -25,7 +25,8 @@ static const char *const platform_names[] = { "GNOME", "KDE", "Windows", "macOS"
 
 /* What the frontends' Help buttons and menus open. */
 static const char *const contexts[] = {
-    "main", "controllers", "fujilog", "prefs/Machine", "prefs/Input", "prefs/Connection",
+    "main", "controllers", "fujilog",
+    "prefs/Machine", "prefs/FujiNet", "prefs/Display", "prefs/Input", "prefs/Connection",
     "debugger/console", "debugger/disassembly", "debugger/memory", "debugger/breakpoints",
     "debugger/watches", "debugger/cart", "debugger/trace", "debugger/history", "debugger/video",
     "debugger/sound", "debugger/symbols", "debugger/fujinet",

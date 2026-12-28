@@ -337,7 +337,8 @@ computer.
 
 <!-- only: macos -->
 
-On a Mac this window is called **Settings** (⌘,).
+On a Mac this window is called **Settings** (⌘,), and has a
+pane for each of Machine, Display, Input and FujiNet.
 
 <!-- end -->
 
@@ -360,6 +361,7 @@ On a Mac this window is called **Settings** (⌘,).
 *Expansion module*, *Joystick mode* and *Reverse keypad* are stored but not
 acted on yet.
 
+<!-- context: prefs/FujiNet -->
 ## FujiNet settings
 
 - **Use external FujiNet**: skip the built-in FujiNet and wait for another one
@@ -368,6 +370,7 @@ acted on yet.
   [An external FujiNet](#an-external-fujinet); setting
   `fujinet_external_addr`).
 
+<!-- context: prefs/Display -->
 ## Display settings
 
 - **Aspect ratio**: *Square pixels (256:212)*, *TV (4:3)* or *Integer scale*
@@ -378,8 +381,8 @@ acted on yet.
 <!-- context: prefs/Input -->
 ## Input settings
 
-On GNOME this is the Input page, in KDE and on a Mac the Input tab, and on
-Windows **View ▸ Input Settings…**.
+On GNOME this is the Input page, in KDE the Input tab, and on Windows
+**View ▸ Input Settings…**.
 
 - **Enable gamepads**: poll USB and Bluetooth gamepads (setting
   `enable_gamepad`).

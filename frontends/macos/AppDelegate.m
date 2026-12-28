@@ -17,6 +17,7 @@
 #import "KeyForward.h"
 #import "debugger/DebuggerWindow.h"
 #import "help/HelpWindow.h"
+#import "SettingsWindow.h"
 #import "controllers/ControllersWindow.h"
 
 #include <stdlib.h>
@@ -24,9 +25,6 @@
 /* How long a gamepad connect/disconnect or reset message stays over the
  * picture. */
 #define TOAST_SECONDS 3.0
-
-/* The Help context of each Settings page. */
-static NSString *const kPageContexts[2] = { @"prefs/Machine", @"prefs/Input" };
 
 static NSArray<UTType *> *typesForExtensions(NSArray<NSString *> *exts)
 {
@@ -39,25 +37,7 @@ static NSArray<UTType *> *typesForExtensions(NSArray<NSString *> *exts)
     return types;
 }
 
-/* Settings that describe the machine: changing one needs the session
- * restarted, which is deferred until the Settings window closes so editing
- * several options does not reboot the ADAM under the user. Everything else
- * (the display options) applies live. */
-static NSArray<NSString *> *machineSettingKeys(void)
-{
-    static NSArray<NSString *> *keys;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-      keys = @[
-          @"machine", @"palette", @"expansion", @"joystick_mode",
-          @"swap_buttons", @"reverse_keypad", @"fujinet_external",
-          @"fujinet_external_addr", @"enable_gamepad"
-      ];
-    });
-    return keys;
-}
-
-@interface AppDelegate () <NSWindowDelegate, WKUIDelegate, NSTabViewDelegate>
+@interface AppDelegate () <NSWindowDelegate, WKUIDelegate>
 @end
 
 @implementation AppDelegate {
@@ -69,9 +49,8 @@ static NSArray<NSString *> *machineSettingKeys(void)
     NSWindow *_logWindow;
     NSTextView *_logView;
     NSTimer *_logTimer;
-    NSWindow *_settingsWindow;
-    NSTextField *_externalField;
-    BOOL _machineDirty;
+    AdamSettingsWindow *_settings;
+    BOOL _terminating;
 
     ADAMControllersWindow *_controllers;
     NSTextField *_toast;             /* over the picture, fades */
@@ -79,10 +58,6 @@ static NSArray<NSString *> *machineSettingKeys(void)
     NSUInteger _toastSerial;
     NSTimer *_sysactTimer;           /* console actions a gamepad posted, pad toasts */
     id _keyMonitor;                  /* F9 in the machine window */
-    NSPopUpButton *_padList;         /* the Settings Input page's pad and its port */
-    NSPopUpButton *_padPort;
-    NSTimer *_padTimer;
-    unsigned _padListGeneration;
 }
 
 - (instancetype)initWithSession:(adamsession *)session
@@ -97,6 +72,7 @@ static NSArray<NSString *> *machineSettingKeys(void)
 
 - (void)restartSession
 {
+    if (_terminating) return;
     adamsession_stop(_session);
     adamsession_start_opts opts;
     adamsession_default_opts(_session, &opts);
@@ -377,415 +353,39 @@ static NSArray<NSString *> *machineSettingKeys(void)
     return NO;
 }
 
-/* ---- settings ------------------------------------------------------------- */
-
-/* Rows write straight through to the shared settings store, the way the
- * GNOME preferences window does -- same keys, same defaults, same option
- * order as the GTK and Qt frontends (and the Android app's Settings.kt), so
- * a machine configured in one shows up the same in the others. */
-
-- (NSTextField *)sectionLabel:(NSString *)title
-{
-    NSTextField *label = [NSTextField labelWithString:title];
-    label.font = [NSFont boldSystemFontOfSize:NSFont.systemFontSize];
-    return label;
-}
-
-- (NSPopUpButton *)popUpForKey:(const char *)key
-                       fallback:(int)def
-                          items:(NSArray<NSString *> *)items
-{
-    NSPopUpButton *popup = [[NSPopUpButton alloc] init];
-    [popup addItemsWithTitles:items];
-    NSInteger current = adamsession_get_int(_session, key, def);
-    if (current < 0 || current >= (NSInteger)items.count)
-        current = def;
-    [popup selectItemAtIndex:current];
-    popup.identifier = @(key);
-    popup.target = self;
-    popup.action = @selector(settingChanged:);
-    return popup;
-}
-
-- (NSButton *)checkBoxForKey:(const char *)key fallback:(int)def
-{
-    NSButton *box = [NSButton checkboxWithTitle:@""
-                                         target:self
-                                         action:@selector(settingChanged:)];
-    box.state = adamsession_get_int(_session, key, def)
-                    ? NSControlStateValueOn
-                    : NSControlStateValueOff;
-    box.identifier = @(key);
-    return box;
-}
-
-- (void)settingChanged:(id)sender
-{
-    NSControl *control = sender;
-    NSString *key = control.identifier;
-    int value;
-
-    if ([control isKindOfClass:[NSPopUpButton class]])
-        value = (int)((NSPopUpButton *)control).indexOfSelectedItem;
-    else
-        value = ((NSButton *)control).state == NSControlStateValueOn ? 1 : 0;
-
-    adamsession_set_int(_session, key.UTF8String, value);
-
-    if ([key isEqualToString:@"fujinet_external"])
-        _externalField.enabled = value != 0;
-    if ([machineSettingKeys() containsObject:key])
-        _machineDirty = YES;
-    else
-        [self applyDisplaySettings];
-}
-
-/* The external-FujiNet address field: valid text (or none, meaning
- * 127.0.0.1:65216) is saved; anything else is shown in red and not saved. */
-- (void)externalAddrChanged:(id)sender
-{
-    NSTextField *field = sender;
-    NSString *text = [field.stringValue
-        stringByTrimmingCharactersInSet:NSCharacterSet
-                                            .whitespaceAndNewlineCharacterSet];
-    char host[64];
-    int port;
-    if (adamsession_parse_hostport(text.UTF8String, host, sizeof host,
-                                   &port) != 0) {
-        field.textColor = NSColor.systemRedColor;
-        return;
-    }
-    field.textColor = NSColor.controlTextColor;
-    adamsession_set_str(_session, "fujinet_external_addr", text.UTF8String);
-    _machineDirty = YES;
-}
-
-- (NSTextField *)noteLabel:(NSString *)text
-{
-    NSTextField *note = [NSTextField wrappingLabelWithString:text];
-    note.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
-    note.textColor = NSColor.secondaryLabelColor;
-    note.preferredMaxLayoutWidth = 400;
-    return note;
-}
-
-- (NSButton *)checkBoxForKey:(const char *)key title:(NSString *)title fallback:(int)def
-{
-    NSButton *box = [NSButton checkboxWithTitle:title
-                                         target:self
-                                         action:@selector(settingChanged:)];
-    box.state = adamsession_get_int(_session, key, def)
-                    ? NSControlStateValueOn
-                    : NSControlStateValueOff;
-    box.identifier = @(key);
-    return box;
-}
-
-/* ---- Settings: Input ------------------------------------------------------------ */
-
-- (void)refreshPadList
-{
-    const NSInteger sel = _padList.indexOfSelectedItem;
-    [_padList removeAllItems];
-    const int count = adamsession_gamepad_count(_session);
-    if (count == 0)
-        [[_padList menu] addItemWithTitle:@"(no gamepads connected - plug one in)" action:nil keyEquivalent:@""];
-    for (int idx = 0; idx < count; idx++) {
-        char name[128];
-        name[0] = '\0';
-        const int port = adamsession_gamepad_effective_port(_session, idx);
-        adamsession_gamepad_name(_session, idx, name, (int)sizeof name);
-        /* through the menu: a button's own addItemWithTitle: drops an earlier
-         * item of the same title, and two pads can share a name */
-        [[_padList menu] addItemWithTitle:(port >= 0
-            ? [NSString stringWithFormat:@"%d: %s  [controller %d]", idx + 1, name, port + 1]
-            : [NSString stringWithFormat:@"%d: %s  [unused]", idx + 1, name])
-                                   action:nil keyEquivalent:@""];
-    }
-    if (sel >= 0 && sel < count) [_padList selectItemAtIndex:sel];
-    [self padSelected:nil];
-}
-
-- (void)padSelected:(id)sender
-{
-    (void)sender;
-    const NSInteger sel = _padList.indexOfSelectedItem;
-    const BOOL have = sel >= 0 && sel < adamsession_gamepad_count(_session);
-    _padPort.enabled = have;
-    if (have) {
-        const int assign = adamsession_gamepad_assignment(_session, (int)sel);
-        [_padPort selectItemAtIndex:(assign < 0 || assign >= ADAM_PORTS ? 0 : assign + 1)];
-    }
-}
-
-- (void)padPortChanged:(id)sender
-{
-    (void)sender;
-    const NSInteger sel = _padList.indexOfSelectedItem;
-    if (sel >= 0 && sel < adamsession_gamepad_count(_session))
-        adamsession_gamepad_assign(_session, (int)sel, (int)_padPort.indexOfSelectedItem - 1);
-    [self refreshPadList];
-}
-
-- (void)resetControls:(id)sender
-{
-    (void)sender;
-    adamsession_bindings_reset(_session);
-    [_controllers refresh];
-    [self showToast:@"Default controls restored"];
-}
-
-- (void)openControllers:(id)sender
-{
-    (void)sender;
-    [_controllers show];
-}
-
-/* A page of the Settings tabs: a two-column grid (labels trailing, controls
- * leading) at the top left, and the page's Help button at the bottom left. */
-- (NSView *)pageWithRows:(NSArray<NSArray<NSView *> *> *)rows help:(NSString *)context
-{
-    NSGridView *grid = [NSGridView gridViewWithViews:rows];
-    grid.rowSpacing = 8;
-    grid.columnSpacing = 12;
-    [grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
-    grid.translatesAutoresizingMaskIntoConstraints = NO;
-
-    NSView *holder = [[NSView alloc] init];
-    [holder addSubview:grid];
-    [grid.leadingAnchor constraintEqualToAnchor:holder.leadingAnchor constant:20].active = YES;
-    [grid.topAnchor constraintEqualToAnchor:holder.topAnchor constant:20].active = YES;
-
-    NSButton *help = AdamHelpButton(context);
-    help.translatesAutoresizingMaskIntoConstraints = NO;
-    [holder addSubview:help];
-    [help.leadingAnchor constraintEqualToAnchor:holder.leadingAnchor constant:20].active = YES;
-    [help.bottomAnchor constraintEqualToAnchor:holder.bottomAnchor constant:-16].active = YES;
-    return holder;
-}
-
-- (NSView *)inputPage
-{
-    _padList = [[NSPopUpButton alloc] init];
-    _padList.target = self;
-    _padList.action = @selector(padSelected:);
-    _padPort = [[NSPopUpButton alloc] init];
-    [_padPort addItemsWithTitles:@[@"Automatic", @"Controller 1", @"Controller 2"]];
-    _padPort.target = self;
-    _padPort.action = @selector(padPortChanged:);
-    NSStackView *padRow = [NSStackView stackViewWithViews:@[ _padList, _padPort ]];
-    padRow.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-
-    NSButton *reset = [NSButton buttonWithTitle:@"Reset Controls" target:self action:@selector(resetControls:)];
-    NSButton *open = [NSButton buttonWithTitle:@"Open Controllers" target:self action:@selector(openControllers:)];
-    NSStackView *buttons = [NSStackView stackViewWithViews:@[ reset, open ]];
-    buttons.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-
-    NSArray<NSArray<NSView *> *> *rows = @[
-        @[ [self sectionLabel:@"Controllers"], [NSTextField labelWithString:@""] ],
-        @[ [NSTextField labelWithString:@""],
-           [self checkBoxForKey:"enable_gamepad" title:@"Enable gamepads" fallback:1] ],
-        @[ [NSTextField labelWithString:@"Gamepads"], padRow ],
-        @[ [self sectionLabel:@"Controls"], [NSTextField labelWithString:@""] ],
-        @[ [NSTextField labelWithString:@""], buttons ],
-        @[ [NSTextField labelWithString:@""],
-           [self noteLabel:@"Keys and gamepad buttons are re-mapped in the Controllers window "
-                           @"(View > Controllers, Cmd+K or F9): click Map, choose a control, then press "
-                           @"the key or the gamepad button. Reset Controls puts the defaults back. "
-                           @"Gamepads on or off apply by restarting the session when this window is "
-                           @"closed; a gamepad's controller applies at once."] ],
-    ];
-    return [self pageWithRows:rows help:kPageContexts[1]];
-}
-
-/* Hot-plugged gamepads, twice a second, while the window is open. */
-- (void)startPadTimer
-{
-    if (_padTimer) return;
-    _padListGeneration = adamsession_gamepad_generation(_session);
-    [self refreshPadList];
-    __weak AppDelegate *weakSelf = self;
-    _padTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *tmr) {
-        (void)tmr;
-        AppDelegate *strong = weakSelf;
-        if (!strong) return;
-        const unsigned gen = adamsession_gamepad_generation(strong->_session);
-        if (gen != strong->_padListGeneration) {
-            strong->_padListGeneration = gen;
-            [strong refreshPadList];
-        }
-    }];
-    _padTimer.tolerance = 0.25;
-}
-
-/* The Help button and Command+? open the page being shown. */
-- (void)tabView:(NSTabView *)tabView didSelectTabViewItem:(NSTabViewItem *)item
-{
-    const NSInteger idx = [tabView indexOfTabViewItem:item];
-    if (idx >= 0 && idx < 2) AdamSetHelpContext(_settingsWindow, kPageContexts[idx]);
-}
+/* ---- settings (SettingsWindow.m) --------------------------------------------- */
 
 - (void)showSettings:(id)sender
 {
     (void)sender;
-    if (_settingsWindow) {
-        [_settingsWindow makeKeyAndOrderFront:nil];
-        [self startPadTimer];
-        return;
+    if (!_settings) {
+        __weak AppDelegate *weakSelf = self;
+        _settings = [[AdamSettingsWindow alloc] initWithSession:_session];
+        _settings.onDisplay = ^{ [weakSelf applyDisplaySettings]; };
+        _settings.onControls = ^(BOOL open) { [weakSelf controls:open]; };
+        _settings.onInput = ^{ [weakSelf refreshControllers]; };
+        _settings.onWebUI = ^{ [weakSelf showFujiNetConfig:nil]; };
+        _settings.onRestart = ^{ [weakSelf restartSession]; };
     }
-
-    _externalField = [NSTextField textFieldWithString:@(
-        adamsession_get_str(_session, "fujinet_external_addr", ""))];
-    _externalField.placeholderString = @"0.0.0.0:65216";
-    _externalField.preferredMaxLayoutWidth = 240;
-    _externalField.enabled =
-        adamsession_get_int(_session, "fujinet_external", 0) != 0;
-    _externalField.target = self;
-    _externalField.action = @selector(externalAddrChanged:);
-    [_externalField.cell setSendsActionOnEndEditing:YES];
-
-    NSArray<NSArray<NSView *> *> *rows = @[
-        @[ [self sectionLabel:@"Machine"], [NSTextField labelWithString:@""] ],
-        @[
-            [NSTextField labelWithString:@"Machine"],
-            [self popUpForKey:"machine"
-                     fallback:0
-                        items:@[ @"ADAM (computer)", @"ColecoVision (game)" ]]
-        ],
-        @[
-            [NSTextField labelWithString:@"Palette"],
-            [self popUpForKey:"palette"
-                     fallback:0
-                        items:@[
-                            @"Default (TMS9928)", @"Palette 2", @"Palette 3",
-                            @"Palette 4"
-                        ]]
-        ],
-        @[
-            [NSTextField labelWithString:@"Expansion module"],
-            [self popUpForKey:"expansion"
-                     fallback:0
-                        items:@[
-                            @"None", @"Roller controller (mouse)",
-                            @"Roller controller (joystick)",
-                            @"Driving module (joystick)",
-                            @"Driving module (mouse)",
-                            @"Super Action speed roller, both ports (mouse)",
-                            @"Speed roller, port 1 (mouse)",
-                            @"Speed roller, port 2 (mouse)"
-                        ]]
-        ],
-        @[
-            [NSTextField labelWithString:@"Joystick mode"],
-            [self popUpForKey:"joystick_mode"
-                     fallback:1
-                        items:@[
-                            @"No joystick", @"Both ports", @"Port 2 only",
-                            @"Port 1 only"
-                        ]]
-        ],
-        @[
-            [NSTextField labelWithString:@"Swap joystick buttons"],
-            [self checkBoxForKey:"swap_buttons" fallback:0]
-        ],
-        @[
-            [NSTextField labelWithString:@"Reverse keypad"],
-            [self checkBoxForKey:"reverse_keypad" fallback:0]
-        ],
-        @[ [self sectionLabel:@"FujiNet"], [NSTextField labelWithString:@""] ],
-        @[
-            [NSTextField labelWithString:@"Use external FujiNet"],
-            [self checkBoxForKey:"fujinet_external" fallback:0]
-        ],
-        @[
-            [NSTextField labelWithString:@"Listen address:port"],
-            _externalField
-        ],
-        @[ [self sectionLabel:@"Display"], [NSTextField labelWithString:@""] ],
-        @[
-            [NSTextField labelWithString:@"Aspect ratio"],
-            [self popUpForKey:"aspect_mode"
-                     fallback:0
-                        items:@[
-                            @"Square pixels (256:212)", @"TV (4:3)",
-                            @"Integer scale"
-                        ]]
-        ],
-        @[
-            [NSTextField labelWithString:@"Smooth scaling"],
-            [self checkBoxForKey:"smooth_scaling" fallback:0]
-        ],
-    ];
-
-    NSGridView *grid = [NSGridView gridViewWithViews:rows];
-    grid.rowSpacing = 8;
-    grid.columnSpacing = 12;
-    [grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
-
-    NSTextField *note = [NSTextField
-        labelWithString:@"Display options apply immediately. Machine options "
-                        @"take effect when this window is closed.\nAn "
-                        @"external FujiNet connects to the address above: "
-                        @"set its [BOIP] host and port to match."];
-    note.font = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
-    note.textColor = NSColor.secondaryLabelColor;
-
-    NSStackView *root = [NSStackView stackViewWithViews:@[ grid, note ]];
-    root.orientation = NSUserInterfaceLayoutOrientationVertical;
-    root.alignment = NSLayoutAttributeLeading;
-    root.spacing = 12;
-    root.edgeInsets = NSEdgeInsetsMake(16, 16, 16, 16);
-
-    /* the settings over a strip with the Help button: the Machine tab */
-    NSButton *helpBtn = AdamHelpButton(kPageContexts[0]);
-    NSStackView *machinePage = [NSStackView stackViewWithViews:@[root, helpBtn]];
-    machinePage.orientation = NSUserInterfaceLayoutOrientationVertical;
-    machinePage.alignment = NSLayoutAttributeLeading;
-    machinePage.edgeInsets = NSEdgeInsetsMake(0, 16, 12, 16);
-
-    NSTabView *tabs = [[NSTabView alloc] initWithFrame:NSMakeRect(0, 0, 560, 520)];
-    NSArray *pages = @[ @[ @"Machine", machinePage ],
-                        @[ @"Input", [self inputPage] ] ];
-    for (NSArray *page in pages) {
-        NSTabViewItem *item = [[NSTabViewItem alloc] initWithIdentifier:page[0]];
-        item.label = page[0];
-        item.view = page[1];
-        [tabs addTabViewItem:item];
-    }
-    tabs.delegate = self;
-
-    _settingsWindow = [[NSWindow alloc]
-        initWithContentRect:NSMakeRect(0, 0, 560, 520)
-                  styleMask:NSWindowStyleMaskTitled |
-                            NSWindowStyleMaskClosable |
-                            NSWindowStyleMaskMiniaturizable
-                    backing:NSBackingStoreBuffered
-                      defer:NO];
-    _settingsWindow.title = @"Settings";
-    _settingsWindow.releasedWhenClosed = NO;
-    _settingsWindow.delegate = self;
-    _settingsWindow.contentView = tabs;
-    AdamSetHelpContext(_settingsWindow, kPageContexts[0]);
-    [_settingsWindow center];
-    [_settingsWindow makeKeyAndOrderFront:nil];
-    [self startPadTimer];
+    [_settings show];
 }
 
-/* Machine options are collected while the window is open and applied in one
- * restart when it closes. */
+/* The Settings window's Open Controllers and Reset Controls. */
+- (void)controls:(BOOL)open
+{
+    if (open) {
+        [_controllers show];
+        return;
+    }
+    [_controllers refresh];
+    [self showToast:@"Default controls restored"];
+}
+
+- (void)refreshControllers { [_controllers refresh]; }
+
 - (void)windowWillClose:(NSNotification *)note
 {
-    if (note.object == _window)
-        [self saveWindowSize];
-    if (note.object == _settingsWindow) {
-        [_settingsWindow makeFirstResponder:nil]; /* commit a field edit */
-        [_padTimer invalidate];
-        _padTimer = nil;
-    }
-    if (note.object != _settingsWindow || !_machineDirty)
-        return;
-    _machineDirty = NO;
-    [self restartSession];
+    if (note.object == _window) [self saveWindowSize];
 }
 
 /* Losing key status with keys held would leave the machine believing they
@@ -1074,10 +674,10 @@ static NSArray<NSString *> *machineSettingKeys(void)
 - (void)applicationWillTerminate:(NSNotification *)note
 {
     (void)note;
+    _terminating = YES;
     [self saveWindowSize];
     [_logTimer invalidate];
     [_sysactTimer invalidate];
-    [_padTimer invalidate];
     if (_keyMonitor) {
         [NSEvent removeMonitor:_keyMonitor];
         _keyMonitor = nil;
